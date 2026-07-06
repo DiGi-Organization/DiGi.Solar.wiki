@@ -2,6 +2,8 @@
 
 Physics-based solar geometry calculation engines, sky radiation models, and solar path solvers.
 
+* **Target Frameworks:** `net10.0`, `netstandard2.0`
+
 ### 🔗 Dependencies
 *   [DiGi.ComputeSharp](https://github.com/ZiolkowskiJakub/DiGi.ComputeSharp/wiki)
 *   [DiGi.Core](https://github.com/ZiolkowskiJakub/DiGi.Core/wiki)
