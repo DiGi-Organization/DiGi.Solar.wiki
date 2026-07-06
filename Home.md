@@ -1,5 +1,3 @@
-# DiGi.Solar Wiki
-
 Physics-based solar geometry calculation engines, sky radiation models, and solar path solvers.
 
 * **Target Frameworks:** `net10.0`, `netstandard2.0`
