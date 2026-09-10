@@ -7,6 +7,9 @@ Physics-based solar geometry calculation engines, sky radiation models, and sola
 *   [DiGi.Core](https://github.com/ZiolkowskiJakub/DiGi.Core/wiki)
 *   [DiGi.Geometry](https://github.com/ZiolkowskiJakub/DiGi.Geometry/wiki)
 
+### 📊 Pages
+*   [Benchmark](Benchmark) — accuracy against PVGIS reference data and throughput measurements, every figure backed by a committed `[Fact]`.
+
 ---
 
 ## 🌐 DiGi Ecosystem
