@@ -10,8 +10,7 @@ Three kinds of workload are covered:
 - **Throughput** — the per-call cost of the irradiance and power factories, separated from the cost
   of the sun position they consume.
 - **Shading solver engines** — the CPU `ShadingSolver` against the ComputeSharp solver on a hardware
-  GPU and on WARP, over building grids of 5 to 720 surfaces, with the results checked for agreement
-  before timing.
+  GPU, over building grids of 5 to 720 surfaces, with the results checked for agreement before timing.
 
 Every figure on this page is produced by a committed `[Fact]` in
 [`DiGi.Test/DiGi.Solar.xUnit`](https://github.com/ZiolkowskiJakub/DiGi.Test/tree/main/DiGi.Solar.xUnit/Facts).
@@ -266,7 +265,7 @@ Sun direction accounts for **99.9 %** of the full pipeline in all three runs.
 
 ---
 
-## Shading solver engines — `ShadingSolver_Benchmark_Receivers`, `ShadingSolver_Benchmark_Surroundings`, `ShadingSolver_Benchmark_Software`
+## Shading solver engines — `ShadingSolver_Benchmark_Receivers`, `ShadingSolver_Benchmark_Surroundings`
 
 **File:** `Facts/ShadingSolverBenchmark.cs` (parity helper `AssertSameShadingFactors` in `Facts/ShadingSolverCPU.cs`)
 
@@ -274,10 +273,11 @@ Sun direction accounts for **99.9 %** of the full pipeline in all three runs.
 
 - `DiGi.Solar.Classes.ShadingSolver.Solve()`: CPU solver, no GPU or ComputeSharp dependency
 - `DiGi.Solar.ComputeSharp.Classes.ShadingSolver.Solve()` with `ComputeDeviceType = DiGi.Solar.ComputeSharp.Enums.ComputeDeviceType.Hardware`: ComputeSharp on the GPU
-- `DiGi.Solar.ComputeSharp.Classes.ShadingSolver.Solve()` with `ComputeDeviceType = DiGi.Solar.ComputeSharp.Enums.ComputeDeviceType.Software`: ComputeSharp on WARP, the Direct3D 12 software rasteriser that runs on the CPU
 
-Both ComputeSharp rows go through the device selection of
-`DiGi.Solar.ComputeSharp.Create.GraphicsDevice(DiGi.Solar.ComputeSharp.Enums.ComputeDeviceType)`.
+The ComputeSharp row goes through the device selection of
+`DiGi.Solar.ComputeSharp.Create.GraphicsDevice(DiGi.Solar.ComputeSharp.Enums.ComputeDeviceType)`,
+which accepts only devices passing `DiGi.Solar.ComputeSharp.Query.IsSupported(ComputeSharp.GraphicsDevice?)`:
+hardware-accelerated, with double precision.
 
 **Description:** A square grid of box buildings, 10 × 10 m footprint, 12 m high, with 8 m streets.
 Each building has five surfaces: four walls and a flat roof. The model is at 50.0 N, 20.0 E (UTC+1),
@@ -300,7 +300,6 @@ is warmed up on the one-building model first, which excludes JIT and GPU pipelin
 - `ShadingSolverBenchmarkRepeatSurfaceCount = 720`: timed solves per grid are
   `Math.Max(1, 720 / surfaces)`, and the tables report the mean per solve.
 - `ShadingSolverBenchmarkStepMinutes = 60`: step between timestamps.
-- `ShadingSolverBenchmarkSoftwareBudgetMinutes = 30`: wall-clock budget of the whole WARP sweep.
 - `ShadingSolverBenchmarkDroppedFraction = 0.001`: largest allowed fraction of dropped shadows (see
   the correctness notes below).
 
@@ -331,23 +330,6 @@ these grids.
 | 64 | 320 | 5 | 315 | 2 | 15.6 – 15.9 | 63.2 – 66.1 | 4.06 – 4.18 |
 | 144 | 720 | 5 | 715 | 1 | 22.2 – 25.2 | 86.9 – 93.7 | 3.52 – 4.22 |
 
-**Results, WARP (`Software`) on the receiver grids (Release, `[Fact]` run alone, three runs):**
-
-`ShadingSolver_Benchmark_Software` carries `Skip` by default, because it runs for about 30 minutes;
-remove the `Skip` to measure it. Each row is **one** solve, not a mean. The first row includes the
-one-time creation of the WARP pipeline. "Lost shadows" counts the sun-facing samples in which WARP
-reports factor 0 while the CPU solver reports shade.
-
-| Buildings | Surfaces | WARP (ms / solve) | CPU, for comparison (ms / solve) | Sun-facing samples | Lost shadows |
-|---:|---:|---:|---:|---:|---:|
-| 1 | 5 | **942 836 – 1 038 407** (first solve, 15.7 – 17.3 min) | 9.5 – 9.9 | 48 | 0 |
-| 4 | 20 | 114.6 – 146.9 | 14.7 – 15.2 | 192 | 26 (13.5 %) |
-| 16 | 80 | 166.7 – 196.5 | 82.3 – 89.6 | 768 | 168 (21.9 %) |
-| 64 | 320 | 501.5 – 639.3 | 485.0 – 496.0 | 3 072 | 812 (26.4 %) |
-| 144 | 720 | 1 850.0 – 1 985.3 | 1 495.3 – 1 518.7 | 6 912 | 1 936 (28.0 %) |
-
-The lost-shadow counts are identical in all three runs.
-
 **Analysis:**
 
 - **The CPU solver is the fastest engine at every size measured**: about 3× faster than the RTX 5090
@@ -362,17 +344,14 @@ The lost-shadow counts are identical in all three runs.
   With one receiving building, the CPU cost grows only from 10 to 24 ms while the surroundings grow
   from 75 to 715 surfaces. A realistic neighbourhood therefore costs tens of milliseconds per building
   and day.
-- **WARP is not a usable engine for this workload, for two independent reasons.**
-  - *Start-up:* the first WARP solve in a process spends **16–17 minutes** creating the
-    double-precision shader pipeline, on a single core. This is why earlier attempts looked like hangs.
-  - *Correctness:* every lost shadow is cast by **another** building. Self-shading within one building
-    matches the CPU exactly (the 1-building row loses nothing), but WARP drops 13–28 % of the sun-facing
-    shaded samples as soon as buildings shade each other. The hardware GPU loses none of them on the
-    same models, so this is specific to WARP.
-  - Its speed after start-up is therefore not comparable: a lost shadow is also skipped work.
-  - The CPU solver in `DiGi.Solar` is the software path. `ComputeDeviceType.Software` is kept only so
-    that WARP can be selected and measured. Tracked in
-    [DiGi.Solar#10](https://github.com/ZiolkowskiJakub/DiGi.Solar/issues/10).
+- **WARP is not measured: it was withdrawn.** On WARP, the Direct3D 12 software rasteriser, the first
+  solve in a process spent many minutes creating the double-precision pipeline, and WARP lost a large
+  share of the shadows cast between buildings, where the hardware GPU lost none on the same models.
+  Its fact was removed with it; the last measurements are recorded in
+  [DiGi.Solar#10](https://github.com/ZiolkowskiJakub/DiGi.Solar/issues/10).
+  `ComputeDeviceType.Software` is now `[Obsolete]` and gets no device, so a solve requesting it
+  returns `false`. `ComputeDeviceType.Default` no longer falls back to WARP on a machine without a
+  hardware adapter; it falls back to the CPU solver.
 - **Back-facing receivers.** When the sun is behind a surface, the CPU solver reports it fully shaded
   by the building behind it. The GPU solver's per-triangle centroid test reports partial values there,
   often exactly 0.5 (one of the face's two triangles). Neither affects irradiance, because the beam
