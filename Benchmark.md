@@ -371,17 +371,24 @@ The lost-shadow counts are identical in all three runs.
     same models, so this is specific to WARP.
   - Its speed after start-up is therefore not comparable: a lost shadow is also skipped work.
   - The CPU solver in `DiGi.Solar` is the software path. `ComputeDeviceType.Software` is kept only so
-    that WARP can be selected and measured.
+    that WARP can be selected and measured. Tracked in
+    [DiGi.Solar#10](https://github.com/ZiolkowskiJakub/DiGi.Solar/issues/10).
 - **Back-facing receivers.** When the sun is behind a surface, the CPU solver reports it fully shaded
   by the building behind it. The GPU solver's per-triangle centroid test reports partial values there,
   often exactly 0.5 (one of the face's two triangles). Neither affects irradiance, because the beam
-  component is zero on a back-facing surface, so the comparison leaves these samples out.
+  component is zero on a back-facing surface, so the comparison leaves these samples out. Tracked in
+  [DiGi.Solar#9](https://github.com/ZiolkowskiJakub/DiGi.Solar/issues/9).
 - **Dropped GPU shadow.** On the 720-surface receiver grid, one east wall at 04:00 (sun about 3° above
   the horizon) reads **0** on the GPU against **0.9367** on the CPU, in all three runs. The nine
   other east walls of that row with the same neighbour to the east read 0.9367 on both engines, so
-  the GPU has lost that shadow.
-  This is a ComputeSharp-path defect. The benchmark allows at most 1 in 1 000 such samples and reports
-  each one; the existing parity facts still require exact agreement.
+  the GPU has lost that shadow. The shader produced 190 shadow triangles for that wall. Merging
+  them made NetTopologySuite throw a `TopologyException`, `DiGi.Geometry.Planar.Query.Union` returned
+  `null`, and the solver treated that as no shadow. Snap-rounding union succeeds on the same input.
+  The CPU solver has the same `null`-to-0 mapping, but has not hit a failing union so far. Tracked in
+  [DiGi.Geometry#8](https://github.com/ZiolkowskiJakub/DiGi.Geometry/issues/8) and
+  [DiGi.Solar#8](https://github.com/ZiolkowskiJakub/DiGi.Solar/issues/8). The benchmark allows at
+  most 1 in 1 000 such samples and reports each one; the existing parity facts still require exact
+  agreement.
 - **Noise transparency:** figures under 30 ms are averaged over 36–144 solves and move by up to 4 ms
   between runs. On the CPU, the 1-building surroundings row (9.2–9.9 ms) is slower than the 4-building
   row (6.4–7.1 ms) in all three runs, although both solve the same five receivers. The cause has not
