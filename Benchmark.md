@@ -274,6 +274,14 @@ Sun direction accounts for **99.9 %** of the full pipeline in all three runs.
 - `DiGi.Solar.Classes.ShadingSolver.Solve()`: CPU solver, no GPU or ComputeSharp dependency
 - `DiGi.Solar.ComputeSharp.Classes.ShadingSolver.Solve()` with `ComputeDeviceType = DiGi.Solar.ComputeSharp.Enums.ComputeDeviceType.Hardware`: ComputeSharp on the GPU
 
+Both solvers compute the same shadows. For each receiver face and sun direction, every caster
+triangle is clipped to the part between the sun and the receiver plane and projected onto that
+plane. The CPU solver does this in a loop. The GPU solver does it in
+`DiGi.ComputeSharp.Spatial.Classes.Triangle3ShadowProjectionComputeShader`, which appends only the
+shadows found. Both then merge the shadows and clip them to the receiver face on the CPU, with the
+shared `DiGi.Solar.Query.ShadedFaces(DiGi.Geometry.Planar.Classes.PolygonalFace2D?, System.Collections.Generic.IEnumerable<DiGi.Geometry.Planar.Classes.PolygonalFace2D>?)`
+([DiGi.Solar#11](https://github.com/ZiolkowskiJakub/DiGi.Solar/issues/11)).
+
 The ComputeSharp row goes through the device selection of
 `DiGi.Solar.ComputeSharp.Create.GraphicsDevice(DiGi.Solar.ComputeSharp.Enums.ComputeDeviceType)`,
 which accepts only devices passing `DiGi.Solar.ComputeSharp.Query.IsSupported(ComputeSharp.GraphicsDevice?)`:
@@ -300,50 +308,60 @@ is warmed up on the one-building model first, which excludes JIT and GPU pipelin
 - `ShadingSolverBenchmarkRepeatSurfaceCount = 720`: timed solves per grid are
   `Math.Max(1, 720 / surfaces)`, and the tables report the mean per solve.
 - `ShadingSolverBenchmarkStepMinutes = 60`: step between timestamps.
-- `ShadingSolverBenchmarkDroppedFraction = 0.001`: largest allowed fraction of dropped shadows (see
-  the correctness notes below).
+- `ShadingSolverBenchmarkDroppedFraction = 0`: largest allowed fraction of dropped shadows (see the
+  correctness notes below).
 
 **Correctness is asserted before timing.** On every grid, the GPU solver must give each receiver the
-same shading factor as the CPU solver, within 1e-6, at every timestamp at which the receiver faces the
-sun. The largest difference measured was **1.6e-15**, apart from the dropped shadow described below.
-Samples with the sun behind the receiver are counted but not compared: such a surface receives no
-direct beam, so its factor has no effect on irradiance. 40 % of the samples fall into that category on
-these grids.
+same shading factor as the CPU solver at every daylight timestamp, including samples with the sun
+behind the receiver (40 % of the samples on these grids). The 99th percentile of the differences must
+stay below 1e-12 and every sample below 1e-9. Neither engine may report a shadow the other one misses.
+Measured on all grids: 96–100 % of the samples are exactly equal, the 99th percentile is 1.1e-16, the
+largest difference is **2.2e-16**, and there are no dropped shadows.
 
-**Results, receivers (Release, each `[Fact]` run alone, three runs):**
+**Results, receivers (Release, each `[Fact]` run alone, three runs, before and after
+[DiGi.Solar#11](https://github.com/ZiolkowskiJakub/DiGi.Solar/issues/11) interleaved):**
 
-| Buildings | Surfaces | Solves | CPU (ms / solve) | GPU, `Hardware` (ms / solve) | GPU / CPU |
-|---:|---:|---:|---:|---:|---:|
-| 1 | 5 | 144 | 9.5 – 9.9 | 24.6 – 28.3 | 2.60 – 2.86 |
-| 4 | 20 | 36 | 14.7 – 15.2 | 49.9 – 51.2 | 3.36 – 3.47 |
-| 16 | 80 | 9 | 82.3 – 89.6 | 258.9 – 260.2 | 2.90 – 3.15 |
-| 64 | 320 | 2 | 485.0 – 496.0 | 1 574.6 – 1 612.2 | 3.17 – 3.27 |
-| 144 | 720 | 1 | 1 495.3 – 1 518.7 | 4 951.9 – 4 970.9 | 3.27 – 3.32 |
+| Buildings | Surfaces | Solves | CPU (ms / solve) | GPU before #11 (ms / solve) | GPU (ms / solve) | GPU / CPU |
+|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 5 | 144 | 9.7 – 10.0 | 42.3 – 46.6 | 37.0 – 38.8 | 3.68 – 3.92 |
+| 4 | 20 | 36 | 16.1 – 16.7 | 66.2 – 66.5 | 50.1 – 51.2 | 3.09 – 3.10 |
+| 16 | 80 | 9 | 91.3 – 103.2 | 309.9 – 317.3 | 126.3 – 134.9 | 1.27 – 1.35 |
+| 64 | 320 | 2 | 623.8 – 692.6 | 2 108.7 – 2 136.2 | 632.3 – 686.5 | 0.99 – 1.01 |
+| 144 | 720 | 1 | 1 941.6 – 2 187.5 | 6 491.5 – 6 590.0 | 1 976.6 – 2 087.3 | 0.94 – 1.00 |
 
-**Results, one receiving building among shading-only surroundings (Release, each `[Fact]` run alone, three runs):**
+**Results, one receiving building among shading-only surroundings (Release, each `[Fact]` run alone, three runs, interleaved as above):**
 
-| Buildings | Surfaces | Receivers | Casters | Solves | CPU (ms / solve) | GPU, `Hardware` (ms / solve) | GPU / CPU |
-|---:|---:|---:|---:|---:|---:|---:|---:|
-| 1 | 5 | 5 | 0 | 144 | 9.2 – 9.9 | 25.3 – 29.1 | 2.67 – 2.94 |
-| 4 | 20 | 5 | 15 | 36 | 6.4 – 7.1 | 36.9 – 38.0 | 5.35 – 5.74 |
-| 16 | 80 | 5 | 75 | 9 | 9.8 – 10.0 | 49.6 – 50.5 | 4.98 – 5.12 |
-| 64 | 320 | 5 | 315 | 2 | 15.6 – 15.9 | 63.2 – 66.1 | 4.06 – 4.18 |
-| 144 | 720 | 5 | 715 | 1 | 22.2 – 25.2 | 86.9 – 93.7 | 3.52 – 4.22 |
+| Buildings | Surfaces | Receivers | Casters | Solves | CPU (ms / solve) | GPU before #11 (ms / solve) | GPU (ms / solve) | GPU / CPU |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 5 | 5 | 0 | 144 | 9.6 – 10.2 | 37.7 – 45.3 | 29.9 – 36.8 | 3.12 – 3.78 |
+| 4 | 20 | 5 | 15 | 36 | 6.6 – 7.9 | 46.2 – 77.0 | 41.0 – 42.9 | 5.25 – 6.49 |
+| 16 | 80 | 5 | 75 | 9 | 10.6 – 13.1 | 87.9 – 89.8 | 43.2 – 46.0 | 3.63 – 4.36 |
+| 64 | 320 | 5 | 315 | 2 | 15.8 – 19.1 | 101.4 – 110.0 | 53.4 – 59.6 | 3.03 – 3.55 |
+| 144 | 720 | 5 | 715 | 1 | 26.4 – 35.0 | 119.8 – 158.5 | 48.8 – 59.7 | 1.52 – 2.22 |
 
 **Analysis:**
 
-- **The CPU solver is the fastest engine at every size measured**: about 3× faster than the RTX 5090
-  when every surface is a receiver, and 2.7–5.7× faster with one receiving building. The likely
-  reason is structural rather than arithmetic: for every direction group, the GPU path fills and copies
-  back an N × (N + M) matrix of 148-byte intersection records (about 307 MB per direction at 720
-  surfaces), then scans it on the CPU. The CPU solver never builds that matrix. It skips every
-  triangle that is not between the sun and the receiver, and rejects the rest by bounding box before
-  any polygon work.
+- **Since DiGi.Solar#11 the GPU solver matches the CPU solver on large receiver grids and is faster
+  than its previous path at every size**: 3.1–3.4× at 320 and 720 surfaces, and 2.0–3.2× with one receiving
+  building among 715 shading-only surfaces (1.0–1.5× on the single building, within noise). The previous path copied back an N × (N + M) matrix of 152-byte intersection
+  records per direction group, then merged 213 k re-triangulated fragments at 720 surfaces, about
+  70 % of its solve. The GPU now reads back only the shadows found, 80 bytes each, and the merge
+  gets the same input as the CPU solver.
+- **The CPU solver is still as fast or faster everywhere.** The merge of the shadows stays on the CPU in
+  both engines and is about two thirds of the CPU solver's work, so the GPU can only save the
+  clip-and-project loop. On the receiver grids the saving and the GPU overheads cancel out (GPU / CPU
+  0.94–1.01 at 320 and 720 surfaces).
+- **Fixed GPU overhead dominates small models**: about 2 ms per direction group for the synchronous
+  dispatch and its readback, plus the buffer allocations, which is 30–40 ms per solve on these
+  16-timestamp days. A one-building analysis among 715 shading-only surfaces costs 26–35 ms on the
+  CPU against 49–60 ms on the GPU. The counter and records are staged through persistent
+  `UploadBuffer`/`ReadBackBuffer`s. A copy from or to a managed array costs 0.4–0.55 ms each, and
+  staging cut 50 ms to 37.5 ms on the one-building model.
 - **Scaling.** With every surface a receiver, both engines grow a little faster than linearly in the
-  surface count: ×5.8 (CPU) and ×6.1 (GPU) from 80 to 320 surfaces, and ×3.1 for both from 320 to 720.
-  With one receiving building, the CPU cost grows only from 10 to 24 ms while the surroundings grow
-  from 75 to 715 surfaces. A realistic neighbourhood therefore costs tens of milliseconds per building
-  and day.
+  surface count: ×6.7–6.8 (CPU) and ×5.0–5.1 (GPU) from 80 to 320 surfaces, ×3.1–3.2 (CPU) and ×3.0–3.1 (GPU)
+  from 320 to 720. With one receiving building, the CPU cost grows only from 11–13 to 26–35 ms while the
+  surroundings grow from 75 to 715 surfaces. A realistic neighbourhood therefore costs tens of
+  milliseconds per building and day.
 - **WARP is not measured: it was withdrawn.** On WARP, the Direct3D 12 software rasteriser, the first
   solve in a process spent many minutes creating the double-precision pipeline, and WARP lost a large
   share of the shadows cast between buildings, where the hardware GPU lost none on the same models.
@@ -352,26 +370,22 @@ these grids.
   `ComputeDeviceType.Software` is now `[Obsolete]` and gets no device, so a solve requesting it
   returns `false`. `ComputeDeviceType.Default` no longer falls back to WARP on a machine without a
   hardware adapter; it falls back to the CPU solver.
-- **Back-facing receivers.** When the sun is behind a surface, the CPU solver reports it fully shaded
-  by the building behind it. The GPU solver's per-triangle centroid test reports partial values there,
-  often exactly 0.5 (one of the face's two triangles). Neither affects irradiance, because the beam
-  component is zero on a back-facing surface, so the comparison leaves these samples out. Tracked in
-  [DiGi.Solar#9](https://github.com/ZiolkowskiJakub/DiGi.Solar/issues/9).
-- **Dropped GPU shadow.** On the 720-surface receiver grid, one east wall at 04:00 (sun about 3° above
-  the horizon) reads **0** on the GPU against **0.9367** on the CPU, in all three runs. The nine
-  other east walls of that row with the same neighbour to the east read 0.9367 on both engines, so
-  the GPU has lost that shadow. The shader produced 190 shadow triangles for that wall. Merging
-  them made NetTopologySuite throw a `TopologyException`, `DiGi.Geometry.Planar.Query.Union` returned
-  `null`, and the solver treated that as no shadow. Snap-rounding union succeeds on the same input.
-  The CPU solver has the same `null`-to-0 mapping, but has not hit a failing union so far. Tracked in
-  [DiGi.Geometry#8](https://github.com/ZiolkowskiJakub/DiGi.Geometry/issues/8) and
-  [DiGi.Solar#8](https://github.com/ZiolkowskiJakub/DiGi.Solar/issues/8). The benchmark allows at
-  most 1 in 1 000 such samples and reports each one; the existing parity facts still require exact
-  agreement.
-- **Noise transparency:** figures under 30 ms are averaged over 36–144 solves and move by up to 4 ms
-  between runs. On the CPU, the 1-building surroundings row (9.2–9.9 ms) is slower than the 4-building
-  row (6.4–7.1 ms) in all three runs, although both solve the same five receivers. The cause has not
-  been investigated; the rows are reported as measured.
+- **Back-facing receivers.** When the sun is behind a surface, both solvers report it shaded by
+  whatever lies in front of its plane, so a wall of a closed building reads fully shaded. The previous
+  GPU path decided per receiver triangle from the centroid of each intersection piece and read 0.5
+  to 0.93 there ([DiGi.Solar#9](https://github.com/ZiolkowskiJakub/DiGi.Solar/issues/9)). These samples
+  are now compared like all others.
+- **Dropped shadows.** A merge of shadows that failed used to read as full sun: one east wall of the
+  720-surface grid at a 3° sun read 0 on the GPU against 0.9367 on the CPU. It was fixed by a
+  snap-rounding retry in the merge
+  ([DiGi.Geometry#8](https://github.com/ZiolkowskiJakub/DiGi.Geometry/issues/8)) and by a clip-and-cap
+  fallback when the merge still fails
+  ([DiGi.Solar#8](https://github.com/ZiolkowskiJakub/DiGi.Solar/issues/8)). The benchmark now allows
+  none and reports the count per grid.
+- **Noise transparency:** absolute times drift by 10–20 % between sessions on this machine (the CPU
+  720-surface solve measured 1.6–2.0 s in an earlier session of the same day). The before and after
+  columns are therefore interleaved in one session, and the ratios are more stable than the times.
+  Figures under 60 ms are averaged over 36–144 solves and move by up to 8 ms between runs.
 
 ---
 
