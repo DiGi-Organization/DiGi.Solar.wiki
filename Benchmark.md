@@ -351,6 +351,13 @@ largest difference is **2.2e-16**, and there are no dropped shadows.
   both engines and is about two thirds of the CPU solver's work, so the GPU can only save the
   clip-and-project loop. On the receiver grids the saving and the GPU overheads cancel out (GPU / CPU
   0.94–1.01 at 320 and 720 surfaces).
+- **Decision: the GPU solver is kept as is**
+  ([DiGi.Solar#12](https://github.com/ZiolkowskiJakub/DiGi.Solar/issues/12)). It is at parity on
+  large all-receiver models and stays optional: the CPU solver is the default engine, and
+  `ComputeDeviceType.Default` falls back to it on a host with no FP64-capable GPU. Its agreement with
+  the CPU solver is enforced by the parity assertions above, which run before every timing. Batching
+  the direction groups into one `ComputeContext` submission was not pursued, since the merge on the
+  CPU would remain the floor.
 - **Fixed GPU overhead dominates small models**: about 2 ms per direction group for the synchronous
   dispatch and its readback, plus the buffer allocations, which is 30–40 ms per solve on these
   16-timestamp days. A one-building analysis among 715 shading-only surfaces costs 26–35 ms on the
